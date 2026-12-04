@@ -2088,7 +2088,34 @@ function driverNameColumn(head){
 function driverIdentityIndex(entries){
   const I={byCpf:Object.create(null),byName:Object.create(null),preferred:Object.create(null)};
   for(const e of entries||[])driverIdentityAdd(I,e.nome,e.cpf,e.rank==null?3:e.rank);
-  return I;
+  return reconcileDriverIdentity(I);
+}
+// Reconciliação automática de CPF: um mesmo nome aparece com mais de um CPF quando a fonte
+// (ponto/boletim/Trimble) traz o CPF digitado errado (ex.: zero inicial comido pelo Excel e jogado no fim)
+// ou sem CPF. Isso fragmenta o motorista — o ponto cai num CPF e a condução noutro/sem CPF.
+// Regra SEGURA: só funde o CPF "fantasma" (que NÃO está no cadastro TMS) no CPF oficial (único no cadastro)
+// quando o fantasma é variante de digitação do oficial (mesmos dígitos reordenados OU 1 edição).
+// Homônimos reais (2+ CPFs no cadastro) nunca são fundidos.
+function reconcileDriverIdentity(I){
+  if(!I||!I.byName)return I;
+  const alias=Object.create(null);
+  const dig=c=>String(c||'').replace(/\D/g,'').padStart(11,'0');
+  const anagram=(a,b)=>a.length===b.length&&a.split('').sort().join('')===b.split('').sort().join('');
+  function near(a,b){ // mesmos dígitos reordenados (ex.: zero deslocado) OU distância de edição <= 1 (Damerau-Levenshtein)
+    if(a===b||anagram(a,b))return true;
+    const m=a.length,n=b.length; if(Math.abs(m-n)>1)return false;
+    const d=[]; for(let i=0;i<=m;i++){d[i]=[]; for(let j=0;j<=n;j++)d[i][j]=i===0?j:(j===0?i:0);}
+    for(let i=1;i<=m;i++)for(let j=1;j<=n;j++){ const c=a[i-1]===b[j-1]?0:1; d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+c); if(i>1&&j>1&&a[i-1]===b[j-2]&&a[i-2]===b[j-1])d[i][j]=Math.min(d[i][j],d[i-2][j-2]+1); }
+    return d[m][n]<=1;
+  }
+  const OFF=c=>!!(typeof MOTORISTAS_TMS!=='undefined'&&MOTORISTAS_TMS&&MOTORISTAS_TMS['C:'+c]);
+  for(const nn in I.byName){
+    const cpfs=[...I.byName[nn]].filter(Boolean); if(cpfs.length<2)continue;
+    const official=cpfs.filter(OFF); if(official.length!==1)continue; // 0 = sem âncora; 2+ = homônimos reais
+    const off=official[0],od=dig(off);
+    for(const ph of cpfs){ if(ph===off||OFF(ph))continue; if(near(od,dig(ph)))alias[ph]=off; }
+  }
+  I.alias=alias; return I;
 }
 function driverIdentityAdd(I,nome,cpf,rank=3){
   const c=driverCpf(cpf),n=String(nome||'').trim(),nn=norm(n);if(!c||!nn)return;
@@ -2100,12 +2127,19 @@ function driverIdentityAdd(I,nome,cpf,rank=3){
 function resolveDriverIdentity(nome,cpf,I){
   I=I||DRIVER_IDENTITY||driverIdentityIndex([]);
   const sourceName=String(nome||'').trim(),nn=norm(sourceName),raw=String(cpf==null?'':cpf).trim();
-  let c=driverCpf(cpf);const ids=I.byName[nn];
+  const al=I.alias||null;
+  let c=driverCpf(cpf);
+  if(c&&al&&al[c])c=al[c]; // CPF fantasma (digitado errado) -> CPF oficial do cadastro
+  const ids=I.byName[nn];
+  // Conjunto efetivo de CPFs do nome, já colapsando aliases (p/ amarrar movimento sem CPF e evitar "[cadastro N]" falso)
+  const effIds=ids?new Set([...ids].map(x=>(al&&al[x])||x)):null;
   if(!c&&raw)return {cpf:'',key:'U:'+nn,name:sourceName.endsWith(' [CPF inválido]')?sourceName:sourceName+' [CPF inválido]',sourceName,status:'CPF_INVALIDO'};
-  if(!c&&ids&&ids.size===1)c=[...ids][0];
-  if(!c)return {cpf:'',key:'N:'+nn,name:ids&&ids.size>1&&!sourceName.endsWith(' [CPF pendente]')?sourceName+' [CPF pendente]':sourceName,sourceName,status:ids&&ids.size>1?'CPF_AMBIGUO':'SEM_CPF'};
+  if(!c&&effIds&&effIds.size===1)c=[...effIds][0];
+  if(!c)return {cpf:'',key:'N:'+nn,name:effIds&&effIds.size>1&&!sourceName.endsWith(' [CPF pendente]')?sourceName+' [CPF pendente]':sourceName,sourceName,status:effIds&&effIds.size>1?'CPF_AMBIGUO':'SEM_CPF'};
   driverIdentityAdd(I,sourceName,c,3);
-  const cad=I.byCpf[c],base=cad?cad.nome:sourceName,peers=I.byName[norm(base)]||I.preferred[norm(base)];
+  const cad=I.byCpf[c],base=cad?cad.nome:sourceName;
+  let peers=I.byName[norm(base)]||I.preferred[norm(base)];
+  if(peers&&al)peers=new Set([...peers].map(x=>al[x]||x)); // colapsa fantasmas fundidos
   // Homônimos com CPF diferente recebem nomes de exibição distintos, sem unir dados.
   const name=peers&&peers.size>1?base+' [cadastro '+([...peers].sort().indexOf(c)+1)+']':base;
   return {cpf:c,key:'C:'+c,name,sourceName,status:'CPF'};
