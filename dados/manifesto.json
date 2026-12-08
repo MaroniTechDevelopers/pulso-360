@@ -1,13 +1,13 @@
 {
   "v": 1,
   "snapshotVersion": 3,
-  "publishedAt": 1796418091001,
+  "publishedAt": 1796724049680,
   "dataMin": "2026-08-16",
-  "dataMax": "2026-12-03",
-  "records": 253561,
+  "dataMax": "2026-12-06",
+  "records": 260071,
   "compression": "gzip",
-  "rawBytes": 1674884100,
-  "packedBytes": 197668249,
+  "rawBytes": 1716383919,
+  "packedBytes": 202563133,
   "parts": [
     {
       "file": "parte-001.bin",
@@ -31,7 +31,11 @@
     },
     {
       "file": "parte-006.bin",
-      "bytes": 29896089
+      "bytes": 33554432
+    },
+    {
+      "file": "parte-007.bin",
+      "bytes": 1236541
     }
   ],
   "webviewFile": "webviews.json",
